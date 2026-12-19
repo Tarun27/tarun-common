@@ -14,11 +14,27 @@ secrets = ["cryptography>=42"]
 ai = ["httpx>=0.27"]
 # Only `backup.router()` needs these; the rest of the module is stdlib + the pg tools.
 backup = ["fastapi>=0.110", "python-multipart>=0.0.9"]
+# `tarun_common.auth`: passwordless sign-in (Google, GitHub, email code). Apps bring their own
+# async Postgres driver (asyncpg or psycopg 3). Everything is imported lazily.
+auth = [
+    "authlib>=1.9,<2",
+    "joserfc>=1.8",
+    "httpx>=0.27",
+    "cryptography>=45.0.1",
+    "fastapi>=0.110",
+    "sqlalchemy[asyncio]>=2.0",
+    "email-validator>=2",
+]
 
 [dependency-groups]
 dev = [
     "anthropic>=1.4",
-    "cryptography>=42",
+    "asyncpg>=0.29",
+    "authlib>=1.9,<2",
+    "cryptography>=45.0.1",
+    "email-validator>=2",
+    "joserfc>=1.8",
+    "sqlalchemy[asyncio]>=2.0",
     "fastapi>=0.110",
     "httpx>=0.27",
     "python-multipart>=0.0.9",

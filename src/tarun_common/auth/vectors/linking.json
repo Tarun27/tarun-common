@@ -1,0 +1,747 @@
+{
+  "version": 1,
+  "description": "Shared by tarun_common.auth (Python) and the notebook's rules.ts. See vectors/README.md.",
+  "canonical_email": [
+    {
+      "input": "J.Doe+x@gmail.com",
+      "expected": "jdoe@gmail.com"
+    },
+    {
+      "input": "jdoe@gmail.com",
+      "expected": "jdoe@gmail.com"
+    },
+    {
+      "input": "jdoe@googlemail.com",
+      "expected": "jdoe@gmail.com"
+    },
+    {
+      "input": "  J.D.o.e+news@GoogleMail.com ",
+      "expected": "jdoe@gmail.com"
+    },
+    {
+      "input": "j.doe+x@example.com",
+      "expected": "j.doe+x@example.com"
+    },
+    {
+      "input": "J.Doe@Example.COM",
+      "expected": "j.doe@example.com"
+    },
+    {
+      "input": "a+b@Gmail.com",
+      "expected": "a@gmail.com"
+    },
+    {
+      "input": "x@sub.gmail.com",
+      "expected": "x@sub.gmail.com"
+    },
+    {
+      "input": "a.b@gmail.com.evil.test",
+      "expected": "a.b@gmail.com.evil.test"
+    },
+    {
+      "input": "+tag@gmail.com",
+      "expected": null
+    },
+    {
+      "input": "...@gmail.com",
+      "expected": null
+    },
+    {
+      "input": "no-at-sign",
+      "expected": null
+    },
+    {
+      "input": "a@b@c.com",
+      "expected": null
+    },
+    {
+      "input": "@example.com",
+      "expected": null
+    },
+    {
+      "input": "a@",
+      "expected": null
+    },
+    {
+      "input": "",
+      "expected": null
+    },
+    {
+      "input": "a b@example.com",
+      "expected": null
+    }
+  ],
+  "signin": [
+    {
+      "name": "any provider, identity known -> sign in",
+      "proof": {
+        "provider": "google",
+        "subject": "g1",
+        "email": "a@gmail.com",
+        "email_verified": true
+      },
+      "state": {
+        "identity_user": "U1",
+        "email_identity_user": null
+      },
+      "expected": {
+        "action": "signin",
+        "user": "U1"
+      }
+    },
+    {
+      "name": "github identity known even without a verified email -> sign in",
+      "proof": {
+        "provider": "github",
+        "subject": "42",
+        "email_verified": false
+      },
+      "state": {
+        "identity_user": "U1",
+        "email_identity_user": null
+      },
+      "expected": {
+        "action": "signin",
+        "user": "U1"
+      }
+    },
+    {
+      "name": "google identity known even when email unverified -> sign in",
+      "proof": {
+        "provider": "google",
+        "subject": "g1",
+        "email": "a@example.com",
+        "email_verified": false
+      },
+      "state": {
+        "identity_user": "U1",
+        "email_identity_user": null
+      },
+      "expected": {
+        "action": "signin",
+        "user": "U1"
+      }
+    },
+    {
+      "name": "email identity known -> sign in",
+      "proof": {
+        "provider": "email",
+        "subject": "a@example.com",
+        "email": "a@example.com",
+        "email_verified": true
+      },
+      "state": {
+        "identity_user": "U1",
+        "email_identity_user": "U1"
+      },
+      "expected": {
+        "action": "signin",
+        "user": "U1"
+      }
+    },
+    {
+      "name": "email code, unknown address -> pending sign-up",
+      "proof": {
+        "provider": "email",
+        "subject": "a@example.com",
+        "email": "a@example.com",
+        "email_verified": true
+      },
+      "state": {
+        "identity_user": null,
+        "email_identity_user": null
+      },
+      "expected": {
+        "action": "new_account",
+        "identities": [
+          "email:code"
+        ]
+      }
+    },
+    {
+      "name": "google gmail verified, no email identity -> google plus email identity",
+      "proof": {
+        "provider": "google",
+        "subject": "g1",
+        "email": "a@gmail.com",
+        "email_verified": true
+      },
+      "state": {
+        "identity_user": null,
+        "email_identity_user": null
+      },
+      "expected": {
+        "action": "new_account",
+        "identities": [
+          "google",
+          "email:google"
+        ]
+      }
+    },
+    {
+      "name": "google gmail verified, email identity exists -> auto-link",
+      "proof": {
+        "provider": "google",
+        "subject": "g1",
+        "email": "a@gmail.com",
+        "email_verified": true
+      },
+      "state": {
+        "identity_user": null,
+        "email_identity_user": "U2"
+      },
+      "expected": {
+        "action": "auto_link",
+        "user": "U2"
+      }
+    },
+    {
+      "name": "google workspace (hd) verified, no email identity -> google plus email identity",
+      "proof": {
+        "provider": "google",
+        "subject": "g1",
+        "email": "a@corp.example.com",
+        "email_verified": true,
+        "hd": "corp.example.com"
+      },
+      "state": {
+        "identity_user": null,
+        "email_identity_user": null
+      },
+      "expected": {
+        "action": "new_account",
+        "identities": [
+          "google",
+          "email:google"
+        ]
+      }
+    },
+    {
+      "name": "google workspace (hd) verified, email identity exists -> auto-link",
+      "proof": {
+        "provider": "google",
+        "subject": "g1",
+        "email": "a@corp.example.com",
+        "email_verified": true,
+        "hd": "corp.example.com"
+      },
+      "state": {
+        "identity_user": null,
+        "email_identity_user": "U2"
+      },
+      "expected": {
+        "action": "auto_link",
+        "user": "U2"
+      }
+    },
+    {
+      "name": "google non-gmail, no hd, verified, free address -> google only",
+      "proof": {
+        "provider": "google",
+        "subject": "g1",
+        "email": "a@example.org",
+        "email_verified": true
+      },
+      "state": {
+        "identity_user": null,
+        "email_identity_user": null
+      },
+      "expected": {
+        "action": "new_account",
+        "identities": [
+          "google"
+        ]
+      }
+    },
+    {
+      "name": "google non-gmail, no hd, verified, address is an email identity -> refuse",
+      "proof": {
+        "provider": "google",
+        "subject": "g1",
+        "email": "a@example.org",
+        "email_verified": true
+      },
+      "state": {
+        "identity_user": null,
+        "email_identity_user": "U2"
+      },
+      "expected": {
+        "action": "refuse",
+        "reason": "email_has_account"
+      }
+    },
+    {
+      "name": "google email unverified (gmail) -> refuse",
+      "proof": {
+        "provider": "google",
+        "subject": "g1",
+        "email": "a@gmail.com",
+        "email_verified": false
+      },
+      "state": {
+        "identity_user": null,
+        "email_identity_user": null
+      },
+      "expected": {
+        "action": "refuse",
+        "reason": "google_email_unverified"
+      }
+    },
+    {
+      "name": "google email unverified (other) -> refuse",
+      "proof": {
+        "provider": "google",
+        "subject": "g1",
+        "email": "a@example.org",
+        "email_verified": false
+      },
+      "state": {
+        "identity_user": null,
+        "email_identity_user": null
+      },
+      "expected": {
+        "action": "refuse",
+        "reason": "google_email_unverified"
+      }
+    },
+    {
+      "name": "google unverified with hd -> refuse",
+      "proof": {
+        "provider": "google",
+        "subject": "g1",
+        "email": "a@corp.example.com",
+        "email_verified": false,
+        "hd": "corp.example.com"
+      },
+      "state": {
+        "identity_user": null,
+        "email_identity_user": null
+      },
+      "expected": {
+        "action": "refuse",
+        "reason": "google_email_unverified"
+      }
+    },
+    {
+      "name": "google without an email claim -> refuse",
+      "proof": {
+        "provider": "google",
+        "subject": "g1",
+        "email_verified": false
+      },
+      "state": {
+        "identity_user": null,
+        "email_identity_user": null
+      },
+      "expected": {
+        "action": "refuse",
+        "reason": "google_email_unverified"
+      }
+    },
+    {
+      "name": "google unverified even if the address is an email identity -> refuse, no link",
+      "proof": {
+        "provider": "google",
+        "subject": "g1",
+        "email": "a@gmail.com",
+        "email_verified": false
+      },
+      "state": {
+        "identity_user": null,
+        "email_identity_user": "U2"
+      },
+      "expected": {
+        "action": "refuse",
+        "reason": "google_email_unverified"
+      }
+    },
+    {
+      "name": "github without a verified primary email -> refuse",
+      "proof": {
+        "provider": "github",
+        "subject": "42",
+        "email_verified": false
+      },
+      "state": {
+        "identity_user": null,
+        "email_identity_user": null
+      },
+      "expected": {
+        "action": "refuse",
+        "reason": "github_no_verified_email"
+      }
+    },
+    {
+      "name": "github verified primary, free address -> github only",
+      "proof": {
+        "provider": "github",
+        "subject": "42",
+        "email": "a@example.org",
+        "email_verified": true
+      },
+      "state": {
+        "identity_user": null,
+        "email_identity_user": null
+      },
+      "expected": {
+        "action": "new_account",
+        "identities": [
+          "github"
+        ]
+      }
+    },
+    {
+      "name": "github verified primary equal to an email identity -> refuse, never auto-link",
+      "proof": {
+        "provider": "github",
+        "subject": "42",
+        "email": "a@gmail.com",
+        "email_verified": true
+      },
+      "state": {
+        "identity_user": null,
+        "email_identity_user": "U2"
+      },
+      "expected": {
+        "action": "refuse",
+        "reason": "email_has_account"
+      }
+    },
+    {
+      "name": "github gmail address equal to an email identity -> still no auto-link",
+      "proof": {
+        "provider": "github",
+        "subject": "42",
+        "email": "a@gmail.com",
+        "email_verified": true
+      },
+      "state": {
+        "identity_user": null,
+        "email_identity_user": "U2"
+      },
+      "expected": {
+        "action": "refuse",
+        "reason": "email_has_account"
+      }
+    },
+    {
+      "name": "github gmail address, no email identity -> github only",
+      "proof": {
+        "provider": "github",
+        "subject": "42",
+        "email": "a@gmail.com",
+        "email_verified": true
+      },
+      "state": {
+        "identity_user": null,
+        "email_identity_user": null
+      },
+      "expected": {
+        "action": "new_account",
+        "identities": [
+          "github"
+        ]
+      }
+    },
+    {
+      "name": "github known identity beats an email identity on another account",
+      "proof": {
+        "provider": "github",
+        "subject": "42",
+        "email": "a@example.org",
+        "email_verified": true
+      },
+      "state": {
+        "identity_user": "U1",
+        "email_identity_user": "U2"
+      },
+      "expected": {
+        "action": "signin",
+        "user": "U1"
+      }
+    },
+    {
+      "name": "google known identity beats an email identity on another account",
+      "proof": {
+        "provider": "google",
+        "subject": "g1",
+        "email": "a@gmail.com",
+        "email_verified": true
+      },
+      "state": {
+        "identity_user": "U1",
+        "email_identity_user": "U2"
+      },
+      "expected": {
+        "action": "signin",
+        "user": "U1"
+      }
+    },
+    {
+      "name": "email code for an address that is only a google identity row -> pending sign-up (email identity absent)",
+      "proof": {
+        "provider": "email",
+        "subject": "a@example.org",
+        "email": "a@example.org",
+        "email_verified": true
+      },
+      "state": {
+        "identity_user": null,
+        "email_identity_user": null
+      },
+      "expected": {
+        "action": "new_account",
+        "identities": [
+          "email:code"
+        ]
+      }
+    }
+  ],
+  "link": [
+    {
+      "name": "add github that belongs to another account -> refuse",
+      "kind": "oauth",
+      "proof": {
+        "provider": "github",
+        "subject": "42",
+        "email": "a@example.org",
+        "email_verified": true
+      },
+      "state": {
+        "identity_user": "U2",
+        "email_identity_user": null
+      },
+      "current_user": "U1",
+      "expected": {
+        "action": "refuse",
+        "reason": "identity_belongs_to_other"
+      }
+    },
+    {
+      "name": "add google that belongs to another account -> refuse",
+      "kind": "oauth",
+      "proof": {
+        "provider": "google",
+        "subject": "g1",
+        "email": "a@gmail.com",
+        "email_verified": true
+      },
+      "state": {
+        "identity_user": "U2",
+        "email_identity_user": null
+      },
+      "current_user": "U1",
+      "expected": {
+        "action": "refuse",
+        "reason": "identity_belongs_to_other"
+      }
+    },
+    {
+      "name": "add github already on this account -> no-op",
+      "kind": "oauth",
+      "proof": {
+        "provider": "github",
+        "subject": "42",
+        "email": "a@example.org",
+        "email_verified": true
+      },
+      "state": {
+        "identity_user": "U1",
+        "email_identity_user": null
+      },
+      "current_user": "U1",
+      "expected": {
+        "action": "noop"
+      }
+    },
+    {
+      "name": "add github, free -> attach",
+      "kind": "oauth",
+      "proof": {
+        "provider": "github",
+        "subject": "42",
+        "email": "a@example.org",
+        "email_verified": true
+      },
+      "state": {
+        "identity_user": null,
+        "email_identity_user": null
+      },
+      "current_user": "U1",
+      "expected": {
+        "action": "attach",
+        "also_email": false
+      }
+    },
+    {
+      "name": "add google gmail, no email identity anywhere -> attach with email identity",
+      "kind": "oauth",
+      "proof": {
+        "provider": "google",
+        "subject": "g1",
+        "email": "a@gmail.com",
+        "email_verified": true
+      },
+      "state": {
+        "identity_user": null,
+        "email_identity_user": null
+      },
+      "current_user": "U1",
+      "expected": {
+        "action": "attach",
+        "also_email": true
+      }
+    },
+    {
+      "name": "add google gmail, email identity on this account -> attach google only",
+      "kind": "oauth",
+      "proof": {
+        "provider": "google",
+        "subject": "g1",
+        "email": "a@gmail.com",
+        "email_verified": true
+      },
+      "state": {
+        "identity_user": null,
+        "email_identity_user": "U1"
+      },
+      "current_user": "U1",
+      "expected": {
+        "action": "attach",
+        "also_email": false
+      }
+    },
+    {
+      "name": "add google gmail, email identity on another account -> attach google only",
+      "kind": "oauth",
+      "proof": {
+        "provider": "google",
+        "subject": "g1",
+        "email": "a@gmail.com",
+        "email_verified": true
+      },
+      "state": {
+        "identity_user": null,
+        "email_identity_user": "U2"
+      },
+      "current_user": "U1",
+      "expected": {
+        "action": "attach",
+        "also_email": false
+      }
+    },
+    {
+      "name": "add google non-gmail -> attach google only",
+      "kind": "oauth",
+      "proof": {
+        "provider": "google",
+        "subject": "g1",
+        "email": "a@example.org",
+        "email_verified": true
+      },
+      "state": {
+        "identity_user": null,
+        "email_identity_user": null
+      },
+      "current_user": "U1",
+      "expected": {
+        "action": "attach",
+        "also_email": false
+      }
+    },
+    {
+      "name": "add google workspace (hd) -> attach with email identity",
+      "kind": "oauth",
+      "proof": {
+        "provider": "google",
+        "subject": "g1",
+        "email": "a@corp.example.com",
+        "email_verified": true,
+        "hd": "corp.example.com"
+      },
+      "state": {
+        "identity_user": null,
+        "email_identity_user": null
+      },
+      "current_user": "U1",
+      "expected": {
+        "action": "attach",
+        "also_email": true
+      }
+    },
+    {
+      "name": "add google gmail unverified -> attach google only",
+      "kind": "oauth",
+      "proof": {
+        "provider": "google",
+        "subject": "g1",
+        "email": "a@gmail.com",
+        "email_verified": false
+      },
+      "state": {
+        "identity_user": null,
+        "email_identity_user": null
+      },
+      "current_user": "U1",
+      "expected": {
+        "action": "attach",
+        "also_email": false
+      }
+    },
+    {
+      "name": "add email held by another account (after code) -> refuse",
+      "kind": "email",
+      "proof": {
+        "provider": "email",
+        "subject": "a@example.org",
+        "email": "a@example.org",
+        "email_verified": true
+      },
+      "state": {
+        "identity_user": null,
+        "email_identity_user": "U2"
+      },
+      "current_user": "U1",
+      "expected": {
+        "action": "refuse",
+        "reason": "email_belongs_to_other"
+      }
+    },
+    {
+      "name": "add email already on this account -> no-op",
+      "kind": "email",
+      "proof": {
+        "provider": "email",
+        "subject": "a@example.org",
+        "email": "a@example.org",
+        "email_verified": true
+      },
+      "state": {
+        "identity_user": null,
+        "email_identity_user": "U1"
+      },
+      "current_user": "U1",
+      "expected": {
+        "action": "noop"
+      }
+    },
+    {
+      "name": "add email, free -> attach",
+      "kind": "email",
+      "proof": {
+        "provider": "email",
+        "subject": "a@example.org",
+        "email": "a@example.org",
+        "email_verified": true
+      },
+      "state": {
+        "identity_user": null,
+        "email_identity_user": null
+      },
+      "current_user": "U1",
+      "expected": {
+        "action": "attach"
+      }
+    }
+  ]
+}

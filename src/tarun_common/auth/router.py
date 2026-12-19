@@ -7,6 +7,7 @@ import logging
 import uuid
 from urllib.parse import parse_qs, quote
 
+import sqlalchemy as sa
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from starlette.background import BackgroundTask
@@ -122,7 +123,8 @@ def build_router(a: Auth) -> APIRouter:
     @r.get("/login", **pg)
     async def login_page(request: Request, e: str | None = None, next: str | None = None):
         if cfg.mode == "local":
-            return h.redirect(h.url("/local", next=next_of(next)))
+            nxt = next_of(next)
+            return h.redirect(h.url("/local", next=None if nxt == "/" else nxt))
         email_ok, until = False, None
         if a.mailer:
             async with a.engine.begin() as conn:
@@ -471,7 +473,50 @@ def build_router(a: Auth) -> APIRouter:
 
     add_api_routes(r, a, h, read_form)
 
-    from . import account
+    from . import account, demo, local
 
     account.add_routes(r, a, h, read_form)
+    demo.add_routes(r, a, h, read_form)
+    local.add_routes(r, a, h, read_form)
+    add_signin_link_routes(r, a, h, read_form)
     return r
+
+
+def add_signin_link_routes(r, a, h, read_form) -> None:
+    """The owner's break-glass link (design §3.3). A GET only shows a button, so link scanners and
+    prefetchers cannot use it up; the POST consumes it."""
+    cfg, t = a.cfg, a.tables
+
+    @r.get("/signin-link", include_in_schema=False)
+    async def link_page(token: str = ""):
+        return h.html(a.pages.signin_link(token=token[:200]))
+
+    @r.post("/signin-link", include_in_schema=False)
+    async def link_use(request: Request):
+        form = await read_form(request)
+        ctx, now = a.ctx(request), cfg.clock()
+        token = form.get("token", "")[:200]
+        async with a.engine.begin() as conn:
+            row = (
+                await conn.execute(
+                    sa.select(t.challenges)
+                    .where(
+                        t.challenges.c.state_hash == sha256_hex(token),
+                        t.challenges.c.kind == "admin_link",
+                    )
+                    .with_for_update()
+                )
+            ).first()
+            if (
+                row is None
+                or not token
+                or now >= row.expires_at
+                or (row.pending or {}).get("type") != "signin_link"
+            ):
+                return h.to_error("expired")
+            await store.delete_challenge(conn, t, row.id)
+            user = await store.get_user(conn, t, row.user_id)
+            if user is None or user.status != "active" or not user.is_admin:
+                return h.to_error("expired")
+            res = await flows.session_result(a, conn, user, "admin_link", ctx, now, "/", [])
+        return h.finish(res, now)

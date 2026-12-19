@@ -48,7 +48,8 @@ class Env:
     files_dir: str = ""
 
     def new_client(self) -> httpx.AsyncClient:
-        return make_client(self.app)
+        origin = self.auth.cfg.public_origin
+        return make_client(self.app, origin)
 
     # ── database peeks ──────────────────────────────────────────────────────
     async def scalar(self, query):
@@ -117,11 +118,11 @@ class Env:
         return await self.welcome(client, handle)
 
 
-def make_client(app) -> httpx.AsyncClient:
+def make_client(app, origin: str = ORIGIN) -> httpx.AsyncClient:
     return httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app),
-        base_url=ORIGIN,
-        headers={"Origin": ORIGIN},
+        base_url=origin,
+        headers={"Origin": origin},
     )
 
 
@@ -160,8 +161,15 @@ def build_env(engine, schema, **over) -> Env:
         ).all()
         return {"notes": [r.body for r in rows], "../evil name.txt": b"bytes"}
 
+    async def seed(conn, user_id):
+        await conn.execute(sa.insert(notes_t).values(user_id=user_id, body=f"canary-{user_id}"))
+        Path(files_dir, f"{user_id}.txt").write_text(f"seed-{user_id}")
+
     hooks = over.pop("hooks", None) or AuthHooks(
-        on_user_created=on_created, on_user_deleting=on_deleting, export_user_data=export
+        on_user_created=on_created,
+        on_user_deleting=on_deleting,
+        export_user_data=export,
+        seed_demo=seed,
     )
     allow = over.pop("allow", ["/api/public/ping"])
     cfg_kw.update(over)
@@ -189,6 +197,18 @@ def build_env(engine, schema, **over) -> Env:
     async def ai_brief():
         return {"brief": "made-up"}
 
+    @app.post("/api/claude-key")
+    async def save_key(user=Depends(auth.require_real_user)):
+        return {"saved": True}
+
+    @app.get("/api/my-notes")
+    async def my_notes(user=Depends(auth.current_user)):
+        async with engine.connect() as c:
+            rows = (
+                await c.execute(sa.select(notes_t.c.body).where(notes_t.c.user_id == user.id))
+            ).all()
+        return [r.body for r in rows]
+
     @app.post("/api/sensitive")
     async def sensitive(user=Depends(auth.require_recent_auth)):
         return {"ok": True}
@@ -211,3 +231,14 @@ def set_cookie_header(resp: httpx.Response, name: str) -> str:
         if c.startswith(name + "="):
             return c
     raise AssertionError(f"no Set-Cookie for {name}: {resp.headers.get_list('set-cookie')}")
+
+
+def build_local_env(engine, schema, **over):
+    over.setdefault("public_origin", "http://localhost:8000")
+    over.setdefault("mode", "local")
+    over.setdefault("google", None)
+    over.setdefault("github", None)
+    over.setdefault("email", None)
+    env = build_env(engine, schema, **over)
+    env.client = make_client(env.app, "http://localhost:8000")
+    return env

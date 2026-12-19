@@ -47,7 +47,10 @@ async def delete_user(a, user_id, *, actor: str = "user") -> bool:
         if a.hooks.set_rls_user:
             await a.hooks.set_rls_user(conn, user_id)
         paths = await a.hooks.on_user_deleting(conn, user_id) if a.hooks.on_user_deleting else []
-        await audit.erase_user(conn, t, now, user_id)
+        if kind == "demo":  # no tombstone for a demo visitor
+            await conn.execute(sa.delete(t.audit).where(t.audit.c.user_id == user_id))
+        else:
+            await audit.erase_user(conn, t, now, user_id)
         await conn.execute(sa.delete(t.users).where(t.users.c.id == user_id))
         mails: list = []
         await queue_notice(
@@ -57,13 +60,13 @@ async def delete_user(a, user_id, *, actor: str = "user") -> bool:
             "up to 30 days, then it is gone for good.",
             mails,
         )  # fmt: skip
-    await _remove_files(a, paths or [])
+    await remove_files(a, paths or [])
     if mails and a.mailer:
         await a.mailer.deliver_all(mails)
     return True
 
 
-async def _remove_files(a, paths: list[str]) -> None:
+async def remove_files(a, paths: list[str]) -> None:
     if a.hooks.delete_files:
         await a.hooks.delete_files(paths)
         return

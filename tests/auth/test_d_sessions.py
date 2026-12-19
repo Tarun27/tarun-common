@@ -213,6 +213,7 @@ async def test_d8_route_walker_every_unlisted_route_needs_a_session(env):
         f"{PREFIX}/github/start", f"{PREFIX}/{{provider}}/callback",
         f"{PREFIX}/email/start", f"{PREFIX}/code", f"{PREFIX}/email/verify", f"{PREFIX}/welcome",
         f"{PREFIX}/logout", f"{PREFIX}/reauth", f"{PREFIX}/reauth/{{identity_id}}",
+        f"{PREFIX}/demo", f"{PREFIX}/signin-link",
     }  # fmt: skip
     checked = 0
     for route, path in iter_routes(env.app):

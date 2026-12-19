@@ -28,12 +28,12 @@ Pin a tag, so a change here never reaches an app until it opts in:
 
 ```toml
 # pyproject.toml
-dependencies = ["tarun-common @ git+https://github.com/Tarun27/tarun-common@v0.6.0"]
+dependencies = ["tarun-common @ git+https://github.com/Tarun27/tarun-common@v0.6.1"]
 ```
 
 ```text
 # requirements.txt
-tarun-common @ git+https://github.com/Tarun27/tarun-common@v0.6.0
+tarun-common @ git+https://github.com/Tarun27/tarun-common@v0.6.1
 ```
 
 Python 3.11+. No required dependencies: `anthropic` is the app's own dependency and is
@@ -275,6 +275,9 @@ notebook's TypeScript port runs the same file. A rule change means a new tag and
 **Local mode** (`mode="local"`) is for a copy on the owner's own machine: it refuses to
 start in production, off `http://localhost` or `127.0.0.1`, or on a non-loopback bind, refuses
 other Host headers, and offers one-click "Continue as owner" with every entitlement.
+It signs in to the account named `local_handle` (default `owner`). On a database that already
+has accounts but none with that handle, startup raises `AuthConfigError` instead of creating a
+second, empty owner: point `local_handle` at the existing owner's username.
 
 **Notes**
 - The Resend budget is per app (`daily_budget`); 80 % is for sign-in codes, 20 % held for

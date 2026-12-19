@@ -230,6 +230,29 @@ async def test_d10_local_mode_one_click_owner_with_every_entitlement(engine, sch
     await env.client.aclose()
 
 
+async def test_local_mode_never_creates_a_second_owner_on_an_existing_database(engine, schema):
+    """An existing account under another handle means the owner's data is there: refuse, don't
+    create a fresh empty owner. With the handle pointed at it, startup signs into that account."""
+    from tarun_common.auth import store
+
+    env = build_local_env(engine, schema)
+    async with env.auth.engine.begin() as conn:
+        await store.insert_user(
+            conn, env.tables, username="existing", kind="regular", status="active", is_admin=True,
+            created_at=env.auth.cfg.clock(),
+        )  # fmt: skip
+    with pytest.raises(AuthConfigError, match="second, empty owner"):
+        await env.auth.startup()
+    assert await env.count(env.tables.users) == 1
+    await env.client.aclose()
+
+    env2 = build_local_env(engine, schema, local_handle="existing")
+    await env2.auth.startup()
+    users = await env2.rows(env2.tables.users)
+    assert [u.username for u in users] == ["existing"]
+    await env2.client.aclose()
+
+
 async def test_d10_local_mode_refuses_a_non_local_host_header_and_cross_origin_posts(
     engine, schema
 ):

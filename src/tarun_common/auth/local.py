@@ -26,6 +26,21 @@ async def ensure_owner(a):
             await conn.execute(sa.select(t.users).where(t.users.c.username == cfg.local_handle))
         ).first()
         if row is None:
+            # Data safety: on an existing database the owner already has an account (and all
+            # the data). Creating a fresh, empty owner would hide it, so refuse instead.
+            others = (
+                await conn.execute(
+                    sa.select(sa.func.count()).select_from(t.users).where(t.users.c.kind != "demo")
+                )
+            ).scalar_one()
+            if others:
+                from .config import AuthConfigError
+
+                raise AuthConfigError(
+                    f"local mode: no account named {cfg.local_handle!r}, but {others} account(s) "
+                    "already exist. Set local_handle to the existing owner's username; refusing "
+                    "to create a second, empty owner."
+                )
             uid = await store.insert_user(
                 conn, t, username=cfg.local_handle, kind="regular", status="active",
                 is_admin=True, consented_at=now, consent_version=cfg.consent_version,

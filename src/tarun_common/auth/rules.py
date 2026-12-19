@@ -158,9 +158,7 @@ class LinkDecision:
     also_email: bool = False  # attach the authoritative Google address as an email identity too
 
 
-def decide_link_oauth(
-    proof: Proof, state: SigninState, current_user: str
-) -> LinkDecision:
+def decide_link_oauth(proof: Proof, state: SigninState, current_user: str) -> LinkDecision:
     """Add Google or GitHub to the signed-in account."""
     if state.identity_user and state.identity_user != current_user:
         return LinkDecision("refuse", reason=IDENTITY_OTHER_ACCOUNT)

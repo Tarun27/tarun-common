@@ -130,9 +130,7 @@ async def test_f4_entitlements_via_the_cli(env):
         0
     ] == 0
     assert await env.auth.has_entitlement(me.id, "ai")
-    env.clock.advance(
-        days=1, hours=13
-    )  # now 2030-06-03 01:00 UTC, past the end of the 2nd
+    env.clock.advance(days=1, hours=13)  # now 2030-06-03 01:00 UTC, past the end of the 2nd
     assert not await env.auth.has_entitlement(me.id, "ai")
     _rc, out, _ = await run(env, "entitlements", "list", "fred")
     assert "ai" in out and "until=2030-06-02" in out

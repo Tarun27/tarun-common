@@ -9,6 +9,7 @@ copy per project. Each module stands alone.
 | `tarun_common.secrets` | Fernet secrets at rest: key checks, clear errors, Resume Maker's key derivation | Orange, Mango, SDE Prep, Resume Maker |
 | `tarun_common.ai_fallback` | Free providers with fallback: Groq → OpenRouter → Gemini | Orange, IRA |
 | `tarun_common.backup` | Admin backups: download a dump, load one (or a nightly snapshot) into a validation DB read-only, switch back | Orange, SDE Prep, IRA |
+| `tarun_common.auth` | Passwordless sign-in for public FastAPI apps: Google, GitHub, email code; sessions, CSRF, entitlements, demo, admin CLI | public apps (IRA, ITR, Vitals, SDE Prep) |
 
 Which apps use which module, and why each piece is shared, is tracked in
 [shared-stack](https://github.com/Tarun27/shared-stack) (private) — the map across all apps.
@@ -27,12 +28,12 @@ Pin a tag, so a change here never reaches an app until it opts in:
 
 ```toml
 # pyproject.toml
-dependencies = ["tarun-common @ git+https://github.com/Tarun27/tarun-common@v0.5.0"]
+dependencies = ["tarun-common @ git+https://github.com/Tarun27/tarun-common@v0.6.0"]
 ```
 
 ```text
 # requirements.txt
-tarun-common @ git+https://github.com/Tarun27/tarun-common@v0.5.0
+tarun-common @ git+https://github.com/Tarun27/tarun-common@v0.6.0
 ```
 
 Python 3.11+. No required dependencies: `anthropic` is the app's own dependency and is
@@ -189,6 +190,111 @@ Needs `pg_dump`, `pg_restore` and `psql` on the PATH, and `fastapi` + `python-mu
 for the router (`tarun-common[backup]`). Limitation: replacing `public` drops extensions
 installed there, and a non-superuser role can't recreate a superuser-only one (pgvector),
 so an app whose schema needs one (Mango) can't use validation loads as they are.
+
+## `tarun_common.auth`
+
+Passwordless sign-in that lives inside each app (no auth server, no extra process, no
+Redis): Google (OpenID Connect), GitHub (OAuth) and a six-digit email code sent through
+Resend. Accounts are keyed by an internal id; every sign-in method is a row in
+`auth_identities` (`provider`, `subject`), so the data moves to any identity provider
+later. There are no passwords. Install the extra: `tarun-common[auth]` (Authlib, joserfc,
+httpx, cryptography, FastAPI, SQLAlchemy 2 async, email-validator). The app brings its own
+async Postgres driver (asyncpg or psycopg 3). Nothing is imported until `build_auth` is
+called, and `import tarun_common.auth` loads no third-party package.
+
+The rules (linking, email codes, sessions, CSRF, OAuth checks, limits, the demo, the
+entitlement gate, the admin CLI) are the design in `shared-stack/plans/2026-12-19-in-app-auth-design.md`
+(private repo); the module follows it section by section.
+
+```python
+from tarun_common.auth import (
+    AuthConfig, DemoConfig, EmailConfig, GitHubConfig, GoogleConfig, Tier, build_auth,
+)
+from tarun_common.auth.core import AuthHooks
+from tarun_common.auth.tables import auth_tables, user_auth_columns
+
+# 1. the app's users table carries the auth columns (or inherit UserAuthColumns)
+users = sa.Table("users", metadata, sa.Column("id", sa.Uuid, primary_key=True, default=uuid4),
+                 *user_auth_columns(), ...)
+auth = build_auth(
+    AuthConfig(
+        app_name="IRA", public_origin=settings.public_origin, tier=Tier.HIGH,
+        cookie_prefix="ira", api_prefix="/api/v1/auth", mode="public",  # or "local"
+        google=GoogleConfig(settings.google_client_id, settings.google_client_secret),
+        github=GitHubConfig(settings.github_client_id, settings.github_client_secret),
+        email=EmailConfig(settings.resend_api_key, "IRA <signin@notify.example.com>",
+                          daily_budget=25, notice_share=0.2),
+        hmac_key=settings.auth_hmac_key,       # >= 32 bytes, generated on the box
+        registration="open", max_users=20, entitlement_keys=frozenset({"ai"}),
+        demo=DemoConfig(enabled=True, max_live=30), environment=settings.environment,
+    ),
+    engine=async_engine, users_table=users,
+    hooks=AuthHooks(on_user_created=..., on_user_deleting=..., export_user_data=...,
+                    seed_demo=..., set_rls_user=...),
+)
+app.add_middleware(auth.csrf_middleware)
+app.include_router(auth.router)
+auth.protect(app, allow=["/healthz"])        # deny by default; or auth.install(app, allow=[...])
+CurrentUser = auth.current_user              # -> AuthUser(id, username, kind, is_admin, entitlements, session)
+RecentUser = auth.require_recent_auth        # 401 {"reauth": true} when the sign-in is stale
+needs_ai = auth.require_entitlement("ai")    # 403 problem+json; Depends(needs_ai)
+await auth.assert_entitled(user_id, "ai")    # call-site guard: raises NotEntitled
+await auth.notify(user_id, "subject", "text")  # notice email; never to demo users; budgeted
+```
+
+**Tables and migrations.** `auth_tables(metadata, users_table)` defines `auth_identities`,
+`auth_sessions`, `auth_challenges`, `auth_rate_events`, `auth_entitlements` and
+`auth_audit_log` on the app's `MetaData`, so Alembic autogenerate sees them. In a hand-written
+migration use `create_auth_tables(op.get_bind(), tables)` and `drop_auth_tables(...)`.
+Everything is additive.
+
+**Hooks** (all optional, all async, `conn` is an open `AsyncConnection`): `on_user_created`,
+`on_user_deleting` (returns file paths to delete after commit), `export_user_data` (a dict:
+values become `data/<key>.json`, `bytes` become `files/<key>`), `seed_demo`,
+`set_rls_user` (called before the other hooks, so row-level security sees the user),
+`delete_files`.
+
+**Endpoints** under `api_prefix`: pages `GET /login /code /welcome /reauth /error /local`;
+form actions `POST /google/start /github/start /email/start /email/verify /welcome /demo
+/logout /reauth/{identity_id} /local /signin-link`; `GET /google/callback /github/callback`;
+JSON `GET|PATCH /me`, `GET /methods`, `POST /methods/{google|github}/start`,
+`POST /methods/email` and `/methods/email/verify`, `DELETE /methods/{id}`,
+`GET /sessions`, `DELETE /sessions/{id}`, `POST /sessions/revoke-others`, `GET /activity`
+(Tier H), `GET /account/export`, `POST /account/delete`, `POST /entitlements/request`. The
+pages are plain HTML with a strict CSP (no scripts); the app's SPA only builds Settings.
+
+**Linking rules** are pure functions in `rules.py`, tested against
+`src/tarun_common/auth/vectors/linking.json` (54 cases; shape in `vectors/README.md`). The
+notebook's TypeScript port runs the same file. A rule change means a new tag and both suites.
+
+**Admin CLI.** `from tarun_common.auth.cli import run; run(auth)` in the app's
+`auth_cli.py`: `users list|show|disable|enable|delete`, `reassign start|finish`,
+`identity remove`, `sessions revoke`, `entitlements grant|revoke|list|requests`,
+`signin-link`, `email budget`, `demo purge [--all]`, `export-identities --out`.
+
+**Local mode** (`mode="local"`) is for a copy on the owner's own machine: it refuses to
+start in production, off `http://localhost` or `127.0.0.1`, or on a non-loopback bind, refuses
+other Host headers, and offers one-click "Continue as owner" with every entitlement.
+
+**Notes**
+- The Resend budget is per app (`daily_budget`); 80 % is for sign-in codes, 20 % held for
+  notices. When it is spent, or Resend answers a quota 429, email sign-in pauses until the next
+  UTC midnight and the page says so; Google and GitHub keep working.
+- Behind a proxy, the client IP is the right-most `X-Forwarded-For` value, and only when the
+  direct peer is loopback.
+- A sync app (ITR) builds a small `create_async_engine(...)` just for auth; its sync routes
+  keep working.
+- Authlib 1.9 builds its async client on `httpx2` when installed and falls back to `httpx`
+  (deprecated, with a warning). Tested with both, including `httpx==0.27.0`. Test fakes take
+  their transport from whichever library Authlib uses (`oauth.http_lib()`).
+
+**Testing an app that uses it.** `tarun_common.auth.testing` has `FakeGoogle`, `FakeGitHub`
+(MockTransports that check PKCE like the real endpoints), `FakeResend`, `sign_in_test_user`
+(a user plus a live session cookie, optionally stale) and `ungated_routes(app, "ai", "ai")`
+(a route walker that lists AI routes missing the entitlement gate). This repo's own tests run
+on a scratch Postgres database named `tc_auth_<random>_test`, created and dropped by the
+fixtures on the local server (`TARUN_AUTH_TEST_PG` overrides the base URL; they skip when no
+Postgres is reachable). They never touch another database.
 
 ## Develop
 

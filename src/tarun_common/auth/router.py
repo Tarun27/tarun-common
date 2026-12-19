@@ -447,6 +447,8 @@ def build_router(a: Auth) -> APIRouter:
             if ident is None:
                 return h.to_error("generic")
             if ident.provider == "email":
+                if not a.mailer:
+                    return h.to_error("method_off")
                 out = await emailflow.start(
                     a, conn, ident.email or ident.subject, "reauth", nxt, ctx, now, old,
                     user_id=user.id,

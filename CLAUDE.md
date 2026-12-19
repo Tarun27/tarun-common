@@ -13,3 +13,7 @@ Resume Maker…). Read [README.md](./README.md): it is the contract the apps cod
 - **Library, not a service.** Heavy shared things (models, GPU) are services, like
   `../transcriber`.
 - Python 3.11+ (Resume Maker runs 3.11). `uv run pytest`, `uv run ruff check .`.
+- **`tarun_common.auth` is built from the design in shared-stack** (`plans/2026-12-19-in-app-auth-design.md`).
+  Its dependencies are the `auth` extra only; `import tarun_common.auth` must stay free of third-party imports
+  (a test enforces this). `auth/vectors/linking.json` is shared with the notebook's TypeScript port: change it
+  only with a new tag and both suites. The auth tests need a local Postgres and use a scratch `*_test` database.

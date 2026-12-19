@@ -9,6 +9,8 @@ import hashlib
 import json
 import re
 import secrets
+from dataclasses import dataclass
+from datetime import timedelta
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
@@ -249,3 +251,61 @@ class FakeGitHub:
             self.revoked += 1
             return self._h.Response(204)
         return self._h.Response(404)
+
+
+# ── signed-in users without going through a flow ───────────────────────────────
+
+
+@dataclass
+class TestUser:
+    __test__ = False  # not a pytest class
+
+    id: Any
+    username: str
+    token: str
+
+
+async def sign_in_test_user(
+    auth,
+    client=None,
+    *,
+    username: str | None = None,
+    email: str | None = None,
+    kind: str = "regular",
+    is_admin: bool = False,
+    status: str = "active",
+    method: str = "email",
+    stale: bool = False,
+) -> TestUser:
+    """Create a user (with an email identity when `email` is given) and a live session, and put
+    the cookie on `client` (an httpx.AsyncClient). `stale=True` backdates `authenticated_at` so
+    the tier's recent-sign-in check fails. Made-up data only."""
+    import sqlalchemy as sa
+
+    from . import rules, sessions, store
+
+    cfg, t = auth.cfg, auth.tables
+    now = cfg.clock()
+    handle = username or rules.default_handle()
+    async with auth.engine.begin() as conn:
+        uid = await store.insert_user(
+            conn, t, username=handle, kind=kind, status=status, is_admin=is_admin,
+            contact_email=email, consented_at=now, consent_version=cfg.consent_version,
+            created_at=now,
+        )  # fmt: skip
+        if email:
+            canon = rules.canonical_email(email)
+            await store.add_identity(
+                conn, t, now, uid, "email", canon, email=email, email_verified=True,
+                verified_via="code",
+            )  # fmt: skip
+        token, info = await sessions.create(conn, t, cfg, uid, kind, method, now)
+        if stale:
+            await conn.execute(
+                sa.update(t.sessions)
+                .where(t.sessions.c.id == info.id)
+                .values(authenticated_at=now - cfg.policy.recent_window - timedelta(minutes=1))
+            )
+    if client is not None:
+        client.cookies.set(cfg.session_cookie, token, domain=cfg.origin_parts.hostname)
+    return TestUser(uid, handle, token)

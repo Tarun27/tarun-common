@@ -181,3 +181,22 @@ def decide_link_email(state: SigninState, current_user: str) -> LinkDecision:
     if state.email_identity_user == current_user:
         return LinkDecision("noop")
     return LinkDecision("attach")
+
+
+# ── redirects ──────────────────────────────────────────────────────────────────
+
+
+def safe_next(raw: str | None, origin: str) -> str:
+    """A same-origin path to return to after sign-in, or "/". Refuses `//host`, `/\\host`,
+    absolute URLs and control characters, and resolves the rest against `origin`."""
+    from urllib.parse import urljoin, urlsplit
+
+    if not raw or not raw.startswith("/") or raw.startswith("//") or "\\" in raw:
+        return "/"
+    if any(ord(c) < 0x20 or ord(c) == 0x7F for c in raw):
+        return "/"
+    base = urlsplit(origin)
+    joined = urlsplit(urljoin(origin, raw))
+    if (joined.scheme, joined.netloc) != (base.scheme, base.netloc):
+        return "/"
+    return joined.path + (f"?{joined.query}" if joined.query else "")

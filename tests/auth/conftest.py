@@ -96,3 +96,12 @@ async def engine(scratch_db):
 @pytest.fixture
 def schema():
     return build_metadata()
+
+
+@pytest.fixture
+async def env(engine, schema):
+    from .harness import build_env
+
+    e = build_env(engine, schema)
+    yield e
+    await e.client.aclose()

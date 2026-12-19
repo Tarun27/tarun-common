@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import tempfile
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
@@ -43,6 +45,7 @@ class Env:
     engine: object
     tables: object
     seen: dict
+    files_dir: str = ""
 
     def new_client(self) -> httpx.AsyncClient:
         return make_client(self.app)
@@ -141,7 +144,25 @@ def build_env(engine, schema, **over) -> Env:
         entitlement_keys=frozenset({"ai"}),
         clock=clock,
     )
-    hooks = over.pop("hooks", None) or AuthHooks()
+    files_dir = tempfile.mkdtemp(prefix="auth-test-")
+    notes_t = schema[0].tables["notes"]
+
+    async def on_created(conn, user_id):
+        await conn.execute(sa.insert(notes_t).values(user_id=user_id, body=f"canary-{user_id}"))
+        Path(files_dir, f"{user_id}.txt").write_text(f"file-{user_id}")
+
+    async def on_deleting(conn, user_id):
+        return [str(Path(files_dir, f"{user_id}.txt"))]
+
+    async def export(conn, user_id):
+        rows = (
+            await conn.execute(sa.select(notes_t.c.body).where(notes_t.c.user_id == user_id))
+        ).all()
+        return {"notes": [r.body for r in rows], "../evil name.txt": b"bytes"}
+
+    hooks = over.pop("hooks", None) or AuthHooks(
+        on_user_created=on_created, on_user_deleting=on_deleting, export_user_data=export
+    )
     allow = over.pop("allow", ["/api/public/ping"])
     cfg_kw.update(over)
     cfg = AuthConfig(**cfg_kw)
@@ -164,6 +185,10 @@ def build_env(engine, schema, **over) -> Env:
     async def forgot():
         return {"leak": True}
 
+    @app.get("/api/ai/brief", tags=["ai"], dependencies=[Depends(auth.require_entitlement("ai"))])
+    async def ai_brief():
+        return {"brief": "made-up"}
+
     @app.post("/api/sensitive")
     async def sensitive(user=Depends(auth.require_recent_auth)):
         return {"ok": True}
@@ -171,7 +196,9 @@ def build_env(engine, schema, **over) -> Env:
     app.add_middleware(auth.csrf_middleware)
     app.include_router(auth.router)
     auth.protect(app, allow=allow)
-    env = Env(auth, app, make_client(app), google, github, resend, clock, engine, tables, {})
+    env = Env(
+        auth, app, make_client(app), google, github, resend, clock, engine, tables, {}, files_dir
+    )
     return env
 
 

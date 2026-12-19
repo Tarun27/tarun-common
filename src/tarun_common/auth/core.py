@@ -192,6 +192,72 @@ class Auth:
             raise AuthHTTPError(401, {"reauth": True})
         return user
 
+    def ensure_recent(self, user: AuthUser) -> None:
+        """401 `{"reauth": true}` unless the user's last sign-in or re-check is within the tier's
+        window."""
+        if self.cfg.clock() - user.session.authenticated_at > self.cfg.policy.recent_window:
+            raise AuthHTTPError(401, {"reauth": True})
+
+    # ── entitlements (design §8) ────────────────────────────────────────────
+    def require_entitlement(self, feature: str):
+        """A dependency for routes that need `feature`: 403 problem+json without it. Raises
+        ValueError now, at import time, for a key the app does not declare."""
+        from . import entitlements
+
+        entitlements.check_feature(self.cfg, feature)
+        problem = {
+            "type": f"{self.cfg.public_origin.rstrip('/')}/problems/not-entitled",
+            "title": "Not entitled",
+            "status": 403,
+            "feature": feature,
+        }
+
+        async def needs(request: Request) -> AuthUser:
+            user = await self.current_user(request)
+            if feature not in user.entitlements:
+                raise AuthHTTPError(403, problem, "application/problem+json")
+            return user
+
+        needs.entitlement_feature = feature  # type: ignore[attr-defined]
+        return needs
+
+    async def assert_entitled(self, user_id, feature: str, conn=None) -> None:
+        """The call-site guard: put it in the one function that builds an AI client. Raises
+        `NotEntitled`, so a background job cannot spend for an unentitled user."""
+        from . import entitlements
+
+        if conn is not None:
+            ok = await entitlements.has(self, conn, user_id, feature)
+        else:
+            async with self.engine.begin() as c:
+                ok = await entitlements.has(self, c, user_id, feature)
+        if not ok:
+            raise NotEntitled(feature)
+
+    async def grant(self, conn, user_id, feature: str, **kw) -> None:
+        from . import entitlements
+
+        await entitlements.grant(self, conn, user_id, feature, **kw)
+
+    async def revoke(self, conn, **kw) -> int:
+        from . import entitlements
+
+        return await entitlements.revoke(self, conn, **kw)
+
+    async def has_entitlement(self, user_id, feature: str) -> bool:
+        try:
+            await self.assert_entitled(user_id, feature)
+        except NotEntitled:
+            return False
+        return True
+
+    async def users_with(self, feature: str) -> set:
+        """Ids of users holding `feature` now; scheduled AI jobs filter on this up front."""
+        from . import entitlements
+
+        async with self.engine.begin() as conn:
+            return await entitlements.users_with(self, conn, feature)
+
     # ── deny by default ─────────────────────────────────────────────────────
     def install_handlers(self, app: FastAPI) -> None:
         async def handler(request: Request, exc: AuthHTTPError):

@@ -471,4 +471,7 @@ def build_router(a: Auth) -> APIRouter:
 
     add_api_routes(r, a, h, read_form)
 
+    from . import account
+
+    account.add_routes(r, a, h, read_form)
     return r

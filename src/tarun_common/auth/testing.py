@@ -309,3 +309,30 @@ async def sign_in_test_user(
     if client is not None:
         client.cookies.set(cfg.session_cookie, token, domain=cfg.origin_parts.hostname)
     return TestUser(uid, handle, token)
+
+
+def gated_features(route) -> set[str]:
+    """The entitlement keys a route's dependencies require (from `require_entitlement`)."""
+    found: set[str] = set()
+
+    def walk(dep) -> None:
+        feature = getattr(dep.call, "entitlement_feature", None)
+        if feature:
+            found.add(feature)
+        for sub in dep.dependencies:
+            walk(sub)
+
+    walk(route.dependant)
+    return found
+
+
+def ungated_routes(app, tag: str, feature: str) -> list[str]:
+    """Paths of routes tagged `tag` that lack `require_entitlement(feature)`. A test asserts
+    this is empty (design §8: a route walker over every route tagged `ai`)."""
+    from .core import iter_routes
+
+    return [
+        path
+        for route, path in iter_routes(app)
+        if tag in (getattr(route, "tags", None) or []) and feature not in gated_features(route)
+    ]

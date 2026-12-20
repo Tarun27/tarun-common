@@ -72,6 +72,11 @@ class CSRFMiddleware:
         origin = h.get("origin")
         if origin is None:
             return not strict
+        if origin == "null" and h.get("sec-fetch-site") == "same-origin":
+            # A browser sends `Origin: null` on a same-origin form POST from a page served with
+            # `Referrer-Policy: no-referrer` (an app or proxy may set it). Sec-Fetch-Site is set
+            # by the browser and cannot be forged by a page, so same-origin here is trustworthy.
+            return True
         return origin == self.cfg.public_origin.rstrip("/")
 
     def _content_type(self, scope, h: dict[str, str]):

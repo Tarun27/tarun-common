@@ -165,6 +165,10 @@ async def test_d6_cross_site_posts_are_refused(env):
         {**base, "Origin": "https://sibling.example.com"},  # sibling subdomain: same-site, refused
         {**base, "Origin": ORIGIN, "Sec-Fetch-Site": "same-site"},
         {**base, "Origin": ORIGIN, "Sec-Fetch-Site": "cross-site"},
+        {**base, "Origin": "null"},  # opaque origin with no browser vouching for it
+        {**base, "Origin": "null", "Sec-Fetch-Site": "cross-site"},
+        {**base, "Origin": "null", "Sec-Fetch-Site": "same-site"},
+        {**base, "Origin": "null", "Sec-Fetch-Site": "none"},
     ]:
         r = await env.client.post("/api/notes", headers=headers)
         assert r.status_code == 403, headers
@@ -175,6 +179,12 @@ async def test_d6_cross_site_posts_are_refused(env):
     assert (await nobody.post("/api/notes")).status_code == 403  # no Origin, no Sec-Fetch-Site
     ok = await nobody.post("/api/notes", headers={"Sec-Fetch-Site": "same-origin"})
     assert ok.status_code == 200
+    # a same-origin form POST from a page served with Referrer-Policy: no-referrer: the browser
+    # sends Origin: null, and Sec-Fetch-Site (which a page cannot forge) says same-origin
+    null_ok = await nobody.post(
+        "/api/notes", headers={"Origin": "null", "Sec-Fetch-Site": "same-origin"}
+    )
+    assert null_ok.status_code == 200
     assert (
         await env.client.post("/api/notes", headers={"Sec-Fetch-Site": "none"})
     ).status_code == 200

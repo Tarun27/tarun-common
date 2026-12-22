@@ -222,6 +222,7 @@ def build_router(a: Auth) -> APIRouter:
                 if cur is None or cur[1].id != row.user_id or cur[1].kind == "demo":
                     return h.to_error("bad_state")
                 info, user = cur
+                a.renew_cookie(request, info, user.kind)
                 if row.intent == "link":
                     res = await flows.link_oauth(a, conn, user, proof, raw, ctx, now, login)
                 else:
@@ -338,6 +339,7 @@ def build_router(a: Auth) -> APIRouter:
         if cur is None or cur[1].id != row.user_id:
             return flows.Result("refused", reason="reauth_failed")
         info, user = cur
+        a.renew_cookie(request, info, user.kind)
         held = await store.email_identity_user(conn, t, row.email_canonical)
         if held != user.id:
             return flows.Result("refused", reason="reauth_failed")

@@ -6,6 +6,7 @@ from datetime import timedelta
 import sqlalchemy as sa
 
 from tarun_common.auth import Tier
+from tarun_common.auth.config import DEMO_POLICY, TIER_POLICIES
 from tarun_common.auth.core import iter_routes
 from tarun_common.auth.testing import sign_in_test_user
 
@@ -27,7 +28,7 @@ async def test_d1_cookie_attributes_per_tier(engine, schema):
     s = build_env(engine, schema, tier=Tier.STANDARD)
     resp = await _signup_resp(s, "c@example.org")
     low = set_cookie_header(resp, "__Host-demo_session").lower()
-    assert "max-age=2592000" in low or "max-age=25919" in low  # 30 days
+    assert "max-age=31536000" in low or "max-age=31535" in low  # 365 days
     for env in (h, s):
         await env.client.aclose()
 
@@ -73,18 +74,85 @@ async def test_d3_tier_h_idle_and_absolute_expiry(env):
 async def test_d3b_tier_s_idle_and_absolute_expiry(engine, schema):
     env = build_env(engine, schema, tier=Tier.STANDARD)
     await _signup_resp(env, "a@example.org")
-    env.clock.advance(days=13)
-    assert (await env.client.get("/api/notes")).status_code == 200  # <7d left: slides
-    env.clock.advance(days=13)
-    assert (await env.client.get("/api/notes")).status_code == 200
-    env.clock.advance(days=5)  # 31 days since creation
+    for _ in range(12):  # 348 days, used every 29
+        env.clock.advance(days=29)
+        assert (await env.client.get("/api/notes")).status_code == 200
+    env.clock.advance(days=18)  # 366 days since creation
     assert (await env.client.get("/api/notes")).status_code == 401  # absolute
     env.client.cookies.clear()
     env.clock.advance(minutes=2)
     await env.email_login("a@example.org")
-    env.clock.advance(days=15)
-    assert (await env.client.get("/api/notes")).status_code == 401  # idle 14 d
+    env.clock.advance(days=31)
+    assert (await env.client.get("/api/notes")).status_code == 401  # idle 30 d
     await env.client.aclose()
+
+
+def _max_age(resp) -> int:
+    low = set_cookie_header(resp, "__Host-demo_session").lower()
+    return int(low.split("max-age=")[1].split(";")[0])
+
+
+def _left(days: int) -> int:
+    """Seconds to the 365-day limit, `days` after sign-in."""
+    return int(timedelta(days=365 - days).total_seconds())
+
+
+async def test_d3c_tier_s_40_day_old_session_is_live_and_survives_the_sweep(engine, schema):
+    env = build_env(engine, schema, tier=Tier.STANDARD)
+    await _signup_resp(env, "a@example.org")
+    for days in (20, 19, 1):  # 40 days old, last used yesterday
+        env.clock.advance(days=days)
+        assert (await env.client.get("/api/notes")).status_code == 200
+    other = env.new_client()  # a new sign-in runs the sweep in sessions.create
+    await sign_in_test_user(env.auth, other, email="x@example.org")
+    assert await env.count(env.tables.sessions) == 2
+    assert (await env.client.get("/api/notes")).status_code == 200
+    for c in (other, env.client):
+        await c.aclose()
+
+
+async def test_d3d_tier_s_slide_resends_the_cookie(engine, schema):
+    env = build_env(engine, schema, tier=Tier.STANDARD)
+    await _signup_resp(env, "a@example.org")
+    token = env.client.cookies.get("__Host-demo_session")
+    env.clock.advance(days=14)  # 16 days of idle time left: no slide
+    r = await env.client.get("/api/notes")
+    assert r.status_code == 200 and "__Host-demo_session" not in cookie_names(r)
+    env.clock.advance(days=2)  # 14 left: slides
+    r = await env.client.get("/api/notes")
+    cookie = set_cookie_header(r, "__Host-demo_session")
+    assert cookie.startswith(f"__Host-demo_session={token};")
+    for want in ["httponly", "secure", "samesite=lax", "path=/"]:
+        assert want in cookie.lower(), cookie
+    assert _max_age(r) == _left(16)
+    r = await env.client.get("/api/notes")  # just slid: nothing to re-send
+    assert "__Host-demo_session" not in cookie_names(r)
+    await env.client.aclose()
+
+
+async def test_d3e_slide_on_an_error_response_and_on_sign_out(engine, schema):
+    env = build_env(engine, schema, tier=Tier.STANDARD)
+    await _signup_resp(env, "a@example.org")
+    env.clock.advance(days=16)
+    r = await env.client.get(f"{PREFIX}/activity")  # Tier S has no activity page: 404
+    assert r.status_code == 404 and _max_age(r) == _left(16)
+    env.clock.advance(days=16)
+    out = await env.client.post(f"{PREFIX}/logout")
+    cookies = out.headers.get_list("set-cookie")
+    assert len([c for c in cookies if c.startswith("__Host-demo_session=")]) == 1
+    assert _max_age(out) == 0
+    await env.client.aclose()
+
+
+async def test_d3f_tier_h_and_demo_slides_resend_nothing(env):
+    assert TIER_POLICIES[Tier.HIGH].idle == DEMO_POLICY.idle == timedelta(minutes=30)
+    assert TIER_POLICIES[Tier.HIGH].absolute == timedelta(hours=12)
+    assert DEMO_POLICY.absolute == timedelta(hours=2)
+    assert not TIER_POLICIES[Tier.HIGH].persistent_cookie and not DEMO_POLICY.persistent_cookie
+    await _signup_resp(env, "a@example.org")
+    env.clock.advance(minutes=20)  # slides
+    r = await env.client.get("/api/notes")
+    assert r.status_code == 200 and "__Host-demo_session" not in cookie_names(r)
 
 
 async def test_d4_rotation_and_fixation(env):

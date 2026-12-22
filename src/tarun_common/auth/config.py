@@ -46,10 +46,10 @@ class SessionPolicy:
 
 TIER_POLICIES: dict[Tier, SessionPolicy] = {
     Tier.STANDARD: SessionPolicy(
-        idle=timedelta(days=14),
-        absolute=timedelta(days=30),
+        idle=timedelta(days=30),
+        absolute=timedelta(days=365),
         slide_after=timedelta(0),
-        slide_when_remaining_under=timedelta(days=7),
+        slide_when_remaining_under=timedelta(days=15),
         recent_window=timedelta(minutes=10),
         persistent_cookie=True,
         new_device_notice=False,

@@ -6,14 +6,15 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime
 
 import sqlalchemy as sa
 
-from .config import DEMO_POLICY, AuthConfig, SessionPolicy
+from .config import DEMO_POLICY, TIER_POLICIES, AuthConfig, SessionPolicy
 from .crypto import new_token, sha256_hex
 
-MAX_ABSOLUTE = timedelta(days=30)
+# The sweep drops rows older than this, so it must cover the longest-lived policy.
+MAX_ABSOLUTE = max(p.absolute for p in (*TIER_POLICIES.values(), DEMO_POLICY))
 
 
 @dataclass(frozen=True)
@@ -22,6 +23,7 @@ class SessionInfo:
     created_at: datetime
     authenticated_at: datetime
     method: str
+    slid: bool = False  # this load moved the idle limit
 
 
 def policy_for(cfg: AuthConfig, kind: str) -> SessionPolicy:
@@ -103,7 +105,8 @@ async def load(conn, tables, cfg: AuthConfig, token: str | None, now: datetime):
             sa.update(s).where(s.c.id == row.id).values(last_seen_at=now, expires_at=now + pol.idle)
         )
     user = (await conn.execute(sa.select(u).where(u.c.id == row.user_id))).first()
-    return SessionInfo(row.id, row.created_at, row.authenticated_at, row.method), user
+    info = SessionInfo(row.id, row.created_at, row.authenticated_at, row.method, slide)
+    return info, user
 
 
 async def delete(conn, tables, session_id: str) -> None:

@@ -248,6 +248,18 @@ await auth.notify(user_id, "subject", "text")  # notice email; never to demo use
 migration use `create_auth_tables(op.get_bind(), tables)` and `drop_auth_tables(...)`.
 Everything is additive.
 
+**Sessions.** A server-side token in a host-only cookie, revocable at once.
+
+| Who | Idle limit | Absolute limit | Idle limit renews | Cookie |
+|---|---|---|---|---|
+| Tier S | 30 days | 365 days | when under 15 days remain | persistent (`Max-Age` to the absolute limit) |
+| Tier H | 30 minutes | 12 hours | with use, at most every 5 minutes | ends with the browser |
+| Demo | 30 minutes | 2 hours | with use, at most every 5 minutes | ends with the browser |
+
+When a Tier S session renews, the response re-sends the cookie with a fresh `Max-Age`. The
+middleware (`auth.csrf_middleware`, or `auth.install`) does this; an app without it keeps the
+`Max-Age` set at sign-in.
+
 **Hooks** (all optional, all async, `conn` is an open `AsyncConnection`): `on_user_created`,
 `on_user_deleting` (returns file paths to delete after commit), `export_user_data` (a dict:
 values become `data/<key>.json`, `bytes` become `files/<key>`), `seed_demo`,

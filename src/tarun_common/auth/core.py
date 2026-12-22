@@ -13,7 +13,7 @@ from typing import Any
 
 import sqlalchemy as sa
 from fastapi import Depends, FastAPI, HTTPException, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from fastapi.routing import APIRoute
 from starlette.routing import BaseRoute
 
@@ -30,6 +30,7 @@ from .tables import AuthTables, auth_tables
 log = logging.getLogger("tarun_common.auth")
 
 MODULE_TAG = "tarun-auth-module"
+RENEW_KEY = "auth_renew_cookie"  # in the ASGI scope's state
 LOOPBACK_PEERS = {"127.0.0.1", "::1", "localhost"}
 
 
@@ -87,6 +88,31 @@ def client_ip(request: Request) -> str:
     return peer or "unknown"
 
 
+def _renewing_send(cfg: AuthConfig, scope, send):
+    """`send` that adds the session cookie to the response when `renew_cookie` asked for it.
+    A response that sets or clears that cookie itself (sign-in, sign-out, account deletion)
+    is left alone."""
+    state = scope.setdefault("state", {})
+    name = cfg.session_cookie
+    prefix = f"{name}=".encode("latin-1")
+
+    async def wrapped(message):
+        renew = state.get(RENEW_KEY)
+        if message["type"] == "http.response.start" and renew:
+            headers = list(message.get("headers", []))
+            if not any(k.lower() == b"set-cookie" and v.startswith(prefix) for k, v in headers):
+                token, kind, created_at = renew
+                resp = Response()
+                resp.set_cookie(
+                    name, token, **sessions.cookie_kwargs(cfg, kind, created_at, cfg.clock())
+                )
+                headers += [h for h in resp.raw_headers if h[0] == b"set-cookie"]
+                message = {**message, "headers": headers}
+        await send(message)
+
+    return wrapped
+
+
 class Auth:
     def __init__(self, cfg: AuthConfig, engine, users_table: sa.Table, hooks: AuthHooks):
         cfg.validate()
@@ -132,6 +158,11 @@ class Auth:
             def __init__(self, app):
                 super().__init__(app, cfg)
 
+            async def __call__(self, scope, receive, send):
+                if scope["type"] == "http":
+                    send = _renewing_send(cfg, scope, send)
+                return await super().__call__(scope, receive, send)
+
         return _Bound
 
     # ── users and sessions ──────────────────────────────────────────────────
@@ -161,11 +192,20 @@ class Auth:
             contact_email=u.contact_email,
         )  # fmt: skip
 
+    def renew_cookie(self, request: Request, info: sessions.SessionInfo, kind: str) -> None:
+        """After a load that slid a persistent-cookie (Tier S) session: have the middleware
+        re-send the cookie, so the browser's copy gets the current Max-Age."""
+        if info.slid and sessions.policy_for(self.cfg, kind).persistent_cookie:
+            token = request.cookies[self.cfg.session_cookie]
+            request.scope.setdefault("state", {})[RENEW_KEY] = (token, kind, info.created_at)
+
     async def optional_user(self, request: Request) -> AuthUser | None:
         cached = getattr(request.state, "auth_user", False)
         if cached is not False:
             return cached
         user = await self.user_from_token(request.cookies.get(self.cfg.session_cookie))
+        if user:
+            self.renew_cookie(request, user.session, user.kind)
         request.state.auth_user = user
         return user
 
